@@ -3,7 +3,8 @@ require('dotenv').config();
 const {
   Client,
   GatewayIntentBits,
-  EmbedBuilder
+  EmbedBuilder,
+  PermissionsBitField
 } = require('discord.js');
 
 const client = new Client({
@@ -14,8 +15,11 @@ const client = new Client({
   ]
 });
 
-// تخزين وقت الدخول مؤقتاً
+// تخزين وقت الدخول
 const checkIns = new Map();
+
+// تخزين مجموع الساعات
+let userHours = {};
 
 client.once('ready', () => {
   console.log(`✅ Logged in as ${client.user.tag}`);
@@ -26,15 +30,20 @@ client.on('messageCreate', async (message) => {
   // تجاهل البوتات
   if (message.author.bot) return;
 
-  // يشتغل فقط في الروم المحدد
-  if (message.channel.id !== process.env.CHANNEL_ID) return;
+  // السماح لأمر توب بأي روم
+  if (
+    message.channel.id !== process.env.CHANNEL_ID &&
+    message.content !== 'توب'
+  ) return;
+
+  // روم اللوق
+  const logChannel = client.channels.cache.get(process.env.LOG_CHANNEL_ID);
 
   // =========================
   // تسجيل دخول
   // =========================
   if (message.content === 'د') {
 
-    // اذا مسجل دخول من قبل
     if (checkIns.has(message.author.id)) {
       return message.reply('❌ انت مسجل دخول بالفعل');
     }
@@ -46,17 +55,21 @@ client.on('messageCreate', async (message) => {
       .setColor('Green')
       .setTitle('✅ تسجيل دخول')
       .setDescription(`تم تسجيل دخول ${message.author}`)
-      .addFields(
-        {
-          name: '🕒 الوقت',
-          value: `<t:${Math.floor(Date.now() / 1000)}:T>`
-        }
-      )
+      .addFields({
+        name: '🕒 الوقت',
+        value: `<t:${Math.floor(Date.now() / 1000)}:T>`
+      })
       .setFooter({
         text: 'T-Guard System'
       });
 
+    // رد بالشات
     await message.reply({ embeds: [embed] });
+
+    // إرسال اللوق
+    if (logChannel) {
+      await logChannel.send({ embeds: [embed] });
+    }
   }
 
   // =========================
@@ -64,7 +77,6 @@ client.on('messageCreate', async (message) => {
   // =========================
   if (message.content === 'خ') {
 
-    // اذا مو مسجل دخول
     if (!checkIns.has(message.author.id)) {
       return message.reply('❌ انت مو مسجل دخول');
     }
@@ -76,8 +88,15 @@ client.on('messageCreate', async (message) => {
     const hours = Math.floor(workedMs / 3600000);
     const minutes = Math.floor((workedMs % 3600000) / 60000);
 
-    // حذف تسجيله
+    // حذف تسجيل الدخول
     checkIns.delete(message.author.id);
+
+    // حفظ الساعات
+    if (!userHours[message.author.id]) {
+      userHours[message.author.id] = 0;
+    }
+
+    userHours[message.author.id] += workedMs;
 
     const embed = new EmbedBuilder()
       .setColor('Red')
@@ -97,7 +116,72 @@ client.on('messageCreate', async (message) => {
         text: 'T-Guard System'
       });
 
+    // رد بالشات
     await message.reply({ embeds: [embed] });
+
+    // إرسال اللوق
+    if (logChannel) {
+      await logChannel.send({ embeds: [embed] });
+    }
+  }
+
+  // =========================
+  // التوب 10
+  // =========================
+  if (message.content === 'توب') {
+
+    // التحقق من الأدمن
+    const hasAdmin = message.member.permissions.has(
+      PermissionsBitField.Flags.Administrator
+    );
+
+    // الرتب المسموح لها
+    const allowedRoles = process.env.TOP_ROLE_IDS.split(',');
+
+    const hasRole = message.member.roles.cache.some(role =>
+      allowedRoles.includes(role.id)
+    );
+
+    // إذا ما عنده صلاحية
+    if (!hasAdmin && !hasRole) {
+      return message.reply('❌ ما عندك صلاحية تستخدم الأمر');
+    }
+
+    // إذا ما فيه بيانات
+    if (Object.keys(userHours).length === 0) {
+      return message.reply('❌ لا توجد بيانات ساعات');
+    }
+
+    // ترتيب التوب
+    const sorted = Object.entries(userHours)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 10);
+
+    let leaderboard = '';
+
+    sorted.forEach((user, index) => {
+
+      const userId = user[0];
+      const totalMs = user[1];
+
+      const hours = Math.floor(totalMs / 3600000);
+      const minutes = Math.floor((totalMs % 3600000) / 60000);
+
+      leaderboard += `#${index + 1} <@${userId}> — ${hours}h ${minutes}m\n`;
+    });
+
+    const embed = new EmbedBuilder()
+      .setColor('Gold')
+      .setTitle('🏆 Top 10 ')
+      .setDescription(leaderboard)
+      .setFooter({
+        text: 'T-Guard Leaderboard'
+      });
+
+    await message.reply({
+      content: '@everyone',
+      embeds: [embed]
+    });
   }
 
 });
